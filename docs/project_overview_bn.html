@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="bn">
+<head>
+  <meta charset="utf-8">
+  <title>Codebase Research Agent - বাংলা প্রজেক্ট গাইড</title>
+  <style>
+    @page {
+      size: A4;
+      margin: 18mm 16mm;
+    }
+
+    body {
+      font-family: "Bangla MN", "Bangla Sangam MN", "Noto Sans Bengali", "Hind Siliguri", Arial, sans-serif;
+      color: #17202a;
+      line-height: 1.62;
+      font-size: 12.2pt;
+      margin: 0;
+    }
+
+    h1, h2, h3 {
+      line-height: 1.25;
+      color: #0f2f4a;
+      margin: 0 0 8px;
+    }
+
+    h1 {
+      font-size: 26pt;
+      margin-top: 12px;
+      border-bottom: 3px solid #2f80ed;
+      padding-bottom: 10px;
+    }
+
+    h2 {
+      font-size: 17pt;
+      margin-top: 24px;
+      border-bottom: 1px solid #d7e1ea;
+      padding-bottom: 4px;
+    }
+
+    h3 {
+      font-size: 13.5pt;
+      margin-top: 14px;
+    }
+
+    p {
+      margin: 0 0 9px;
+    }
+
+    ul, ol {
+      margin: 6px 0 12px 24px;
+      padding: 0;
+    }
+
+    li {
+      margin: 4px 0;
+    }
+
+    code {
+      font-family: Menlo, Consolas, monospace;
+      font-size: 9.5pt;
+      background: #f4f7fb;
+      padding: 1px 4px;
+      border-radius: 3px;
+    }
+
+    pre {
+      background: #0f1720;
+      color: #eef6ff;
+      padding: 10px 12px;
+      border-radius: 6px;
+      overflow-wrap: anywhere;
+      white-space: pre-wrap;
+      font-size: 9.5pt;
+      line-height: 1.45;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 10px 0 14px;
+      font-size: 10.5pt;
+    }
+
+    th, td {
+      border: 1px solid #cfd9e3;
+      padding: 7px 8px;
+      vertical-align: top;
+    }
+
+    th {
+      background: #edf4fb;
+      color: #0f2f4a;
+      text-align: left;
+    }
+
+    .meta {
+      color: #4b5f70;
+      font-size: 10.5pt;
+      margin-bottom: 18px;
+    }
+
+    .callout {
+      background: #eef7f2;
+      border-left: 4px solid #2e9d67;
+      padding: 10px 12px;
+      margin: 12px 0;
+    }
+
+    .page-break {
+      page-break-before: always;
+    }
+  </style>
+</head>
+<body>
+  <h1>Codebase Research Agent: বাংলা প্রজেক্ট গাইড</h1>
+  <p class="meta">প্রস্তুত করা হয়েছে CodeFusion AI Senior Backend Developer take-home task-এর জন্য।</p>
+
+  <div class="callout">
+    <p><strong>প্রজেক্টের মূল কথা:</strong> এটি একটি Django REST API, যা কোনো GitHub repository URL বা local path নিয়ে codebase ঘেঁটে technical প্রশ্নের উত্তর দেয়। উত্তর তৈরি করার সময় agent কোন file, function, line range এবং evidence ব্যবহার করেছে তা database-এ সংরক্ষণ করে।</p>
+  </div>
+
+  <h2>১. Problem Statement</h2>
+  <p>Task অনুযায়ী এমন একটি AI/codebase research agent বানাতে হয়েছে যা একটি repository এবং natural language question গ্রহণ করবে, repository explore করবে, database থেকে পুরনো context পড়বে, নতুন findings সংরক্ষণ করবে, এবং শেষে file/line reference সহ পরিষ্কার উত্তর দেবে। UI দরকার নেই; REST API যথেষ্ট।</p>
+  <p>এই implementation-এ reviewer যেন external API key ছাড়াও project চালাতে পারেন, তাই default হিসেবে deterministic local synthesizer রাখা হয়েছে। চাইলে <code>LLM_API_KEY</code>, <code>LLM_BASE_URL</code>, এবং <code>LLM_MODEL</code> দিয়ে OpenAI-compatible chat model ব্যবহার করা যায়।</p>
+
+  <h2>২. High-Level Architecture</h2>
+  <ol>
+    <li>Client <code>POST /api/research-sessions/</code> endpoint-এ repository source এবং question পাঠায়।</li>
+    <li>Django একটি <code>Repository</code> record খুঁজে নেয় বা তৈরি করে।</li>
+    <li>Local path হলে সরাসরি ব্যবহার করা হয়; GitHub URL হলে shallow clone করে <code>.repo_cache</code>-এ রাখা হয়।</li>
+    <li><code>ResearchSession</code> তৈরি হয় এবং agent status <code>running</code> হয়।</li>
+    <li>Agent প্রথমে database tools দিয়ে past session/findings পড়ে।</li>
+    <li>তারপর code exploration tools দিয়ে file list, search result, summary এবং relevant snippets সংগ্রহ করে।</li>
+    <li>প্রতিটি meaningful evidence <code>Finding</code> হিসেবে save হয় এবং প্রতিটি tool call <code>ToolCallLog</code>-এ audit trail হিসেবে থাকে।</li>
+    <li>শেষে synthesizer evidence থেকে final answer তৈরি করে session-এ সংরক্ষণ করে।</li>
+  </ol>
+
+  <h2>৩. Important Files</h2>
+  <table>
+    <thead>
+      <tr><th>File/Folder</th><th>কাজ</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>research/models.py</code></td><td>Repository, ResearchSession, Finding, ToolCallLog schema।</td></tr>
+      <tr><td><code>research/services/agent.py</code></td><td>মূল bounded research loop এবং search ranking logic।</td></tr>
+      <tr><td><code>research/services/explorer.py</code></td><td>Repository tools: file listing, code search, file reading, summary।</td></tr>
+      <tr><td><code>research/services/tools.py</code></td><td>Database tools এবং ToolRunner, যা প্রতিটি tool call log করে।</td></tr>
+      <tr><td><code>research/services/repository.py</code></td><td>Repository source normalize করা এবং GitHub clone/local path prepare করা।</td></tr>
+      <tr><td><code>research/services/llm.py</code></td><td>Optional LLM synthesis এবং offline local answer synthesis।</td></tr>
+      <tr><td><code>research/views.py</code></td><td>REST API endpoints।</td></tr>
+      <tr><td><code>sample_repos/task_service</code></td><td>Offline demo repository, যেখানে retry/backoff logic আছে।</td></tr>
+    </tbody>
+  </table>
+
+  <h2>৪. Database Design</h2>
+  <h3>Repository</h3>
+  <p>একটি researched repository-র normalized source, type, name, local cache path, branch, metadata এবং last analyzed timestamp রাখে। একই repository-তে বহু question/session থাকতে পারে।</p>
+
+  <h3>ResearchSession</h3>
+  <p>প্রতিটি question-এর জন্য আলাদা session। এখানে question, status, final answer, error, token/metadata, started/completed timestamps থাকে।</p>
+
+  <h3>Finding</h3>
+  <p>Agent যে meaningful evidence পেয়েছে তা এখানে থাকে: file path, line range, symbol, note, snippet এবং relevance score। ভবিষ্যৎ session এই findings পড়ে context হিসেবে ব্যবহার করতে পারে।</p>
+
+  <h3>ToolCallLog</h3>
+  <p>Agent কোন tool কখন কী argument দিয়ে call করেছে, result preview কী ছিল, সফল হয়েছে কি না এবং কত সময় লেগেছে - এই audit trail সংরক্ষণ করে। এটি debugging, walkthrough এবং trust-building-এর জন্য গুরুত্বপূর্ণ।</p>
+
+  <h2 class="page-break">৫. Agent Workflow</h2>
+  <p>Agent-এর design goal হলো বেশি token/context খরচ না করে targeted evidence বের করা। তাই পুরো repository একসাথে LLM context-এ পাঠানো হয় না।</p>
+  <ol>
+    <li><strong>DB context:</strong> <code>list_past_sessions</code> এবং <code>get_previous_findings</code> দিয়ে আগের কাজ দেখা হয়।</li>
+    <li><strong>Repository scan:</strong> <code>list_files</code> দিয়ে text files collect করা হয়, ignored directories বাদ দেওয়া হয়।</li>
+    <li><strong>Query extraction:</strong> question থেকে keywords ও domain expansion তৈরি হয়, যেমন retry হলে backoff/retries/countdown।</li>
+    <li><strong>Search:</strong> <code>search_code</code> দিয়ে relevant line match বের করা হয়।</li>
+    <li><strong>Ranking:</strong> line match এবং file path bonus দিয়ে candidate files rank করা হয়।</li>
+    <li><strong>Evidence read:</strong> top files থেকে <code>read_around</code> দিয়ে bounded snippets পড়া হয়।</li>
+    <li><strong>Persist:</strong> <code>save_finding</code> দিয়ে evidence database-এ রাখা হয়।</li>
+    <li><strong>Synthesis:</strong> local বা configured LLM final answer তৈরি করে।</li>
+  </ol>
+
+  <h2>৬. API ব্যবহার</h2>
+  <h3>Setup</h3>
+  <pre>python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+python manage.py migrate</pre>
+
+  <h3>Sample records তৈরি</h3>
+  <pre>python manage.py seed_demo</pre>
+
+  <h3>Server চালানো</h3>
+  <pre>python manage.py runserver</pre>
+
+  <h3>Research session তৈরি</h3>
+  <pre>curl -X POST http://127.0.0.1:8000/api/research-sessions/ \
+  -H "Content-Type: application/json" \
+  -d '{
+    "local_path": "sample_repos/task_service",
+    "question": "Where is retry backoff implemented and what strategies are supported?"
+  }'</pre>
+
+  <h2>৭. API Endpoints</h2>
+  <table>
+    <thead>
+      <tr><th>Method</th><th>Path</th><th>কাজ</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>POST</code></td><td><code>/api/research-sessions/</code></td><td>নতুন research session চালায়।</td></tr>
+      <tr><td><code>GET</code></td><td><code>/api/research-sessions/</code></td><td>সব session list করে; <code>repo</code> query দিয়ে filter করা যায়।</td></tr>
+      <tr><td><code>GET</code></td><td><code>/api/research-sessions/{id}/</code></td><td>একটি session-এর answer, findings, tool calls দেখায়।</td></tr>
+      <tr><td><code>GET</code></td><td><code>/api/repositories/</code></td><td>যেসব repository research হয়েছে সেগুলো দেখায়।</td></tr>
+      <tr><td><code>GET</code></td><td><code>/api/repositories/{id}/sessions/</code></td><td>একটি repository-র past sessions দেখায়।</td></tr>
+    </tbody>
+  </table>
+
+  <h2 class="page-break">৮. Testing এবং Verification</h2>
+  <p>Automated test আছে <code>research/tests.py</code>-এ। এগুলো API দিয়ে session create করে, status completed কিনা দেখে, <code>Finding</code> এবং <code>ToolCallLog</code> তৈরি হয়েছে কিনা verify করে, এবং repo filter কাজ করছে কিনা চেক করে।</p>
+  <pre>python manage.py test</pre>
+  <p>আরও verification command:</p>
+  <pre>python manage.py check
+python manage.py makemigrations --check --dry-run
+python -m compileall codefusion_agent research</pre>
+
+  <h2>৯. Design Trade-Offs</h2>
+  <ul>
+    <li><strong>Synchronous API:</strong> ছোট take-home scope-এর জন্য request-এর মধ্যেই agent run হয়। Production-এ Celery/queue ভালো হবে।</li>
+    <li><strong>SQLite default:</strong> reviewer সহজে চালাতে পারবেন। PostgreSQL চাইলে <code>DATABASE_URL</code> দিয়ে configure করা যাবে।</li>
+    <li><strong>Local synthesizer:</strong> API key ছাড়া runnable। LLM দিলে answer quality আরও ভালো হবে।</li>
+    <li><strong>Lexical search:</strong> দ্রুত এবং predictable, কিন্তু semantic mismatch miss করতে পারে। Production-এ embeddings/vector index যোগ করা যায়।</li>
+    <li><strong>ToolRunner boundary:</strong> সব tool call এক জায়গা দিয়ে যায়, তাই logging এবং loop limit enforce করা সহজ।</li>
+  </ul>
+
+  <h2>১০. Reviewer কীভাবে বুঝবেন project ঠিকমতো কাজ করছে</h2>
+  <ol>
+    <li><code>python manage.py migrate</code> চালিয়ে database তৈরি করুন।</li>
+    <li><code>python manage.py seed_demo</code> চালিয়ে sample session তৈরি করুন।</li>
+    <li>Output-এ <code>app/retry.py</code> এবং line references আছে কিনা দেখুন।</li>
+    <li><code>/api/research-sessions/{id}/</code> hit করে final answer, findings, tool calls দেখুন।</li>
+    <li>Django admin বা DB browser দিয়ে Repository, ResearchSession, Finding, ToolCallLog records inspect করুন।</li>
+  </ol>
+
+  <h2>১১. Future Improvements</h2>
+  <ul>
+    <li>Celery worker দিয়ে async session execution।</li>
+    <li>Commit/branch selection এবং cache refresh policy।</li>
+    <li>Embeddings/vector search দিয়ে semantic retrieval।</li>
+    <li>LLM-driven planner, যাতে intermediate evidence দেখে নতুন tool call decide করতে পারে।</li>
+    <li>Authentication, rate limiting, and per-user repository access control।</li>
+    <li>Better language parsers for JavaScript, TypeScript, Go, Java ইত্যাদি।</li>
+  </ul>
+
+  <div class="callout">
+    <p><strong>সারাংশ:</strong> এই project-এ core backend judgment দেখানো হয়েছে: clean Django schema, REST API, bounded agent workflow, meaningful DB interaction, auditability, tests, sample data generation, এবং documented trade-offs।</p>
+  </div>
+</body>
+</html>
